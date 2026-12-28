@@ -83,7 +83,11 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 EOF
 
 echo "[5/5] Code-signing with App Sandbox entitlements (${SIGN_IDENTITY})..."
-codesign --force --deep --options runtime --entitlements "${ENTITLEMENTS_FILE}" --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
+SIGN_ARGS=(--force --deep --options runtime --entitlements "${ENTITLEMENTS_FILE}" --sign "${SIGN_IDENTITY}")
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+  SIGN_ARGS+=(--timestamp)
+fi
+codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}"
 codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 codesign -d --entitlements - --xml "${APP_BUNDLE}"
 
