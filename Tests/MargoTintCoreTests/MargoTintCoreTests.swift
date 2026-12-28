@@ -100,4 +100,77 @@ final class MargoTintCoreTests: XCTestCase {
         XCTAssertEqual(clamped.width, 960)
         XCTAssertEqual(clamped.height, 640)
     }
+
+    func testYouTubeURLFilterAllowsOnlyHTTPSYouTubeAndVideoIDs() {
+        // Empty input resolves to YouTube home
+        XCTAssertEqual(
+            YouTubeURLFilter.normalizeUserInput("   "),
+            YouTubeURLFilter.defaultHomeURL
+        )
+
+        // Bare 11-char video ID
+        XCTAssertEqual(
+            YouTubeURLFilter.normalizeUserInput("dQw4w9WgXcQ")?.absoluteString,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+
+        // Full HTTPS YouTube & short youtu.be URLs
+        XCTAssertEqual(
+            YouTubeURLFilter.normalizeUserInput("https://www.youtube.com/watch?v=dQw4w9WgXcQ")?.host,
+            "www.youtube.com"
+        )
+        XCTAssertEqual(
+            YouTubeURLFilter.normalizeUserInput("youtu.be/dQw4w9WgXcQ")?.absoluteString,
+            "https://youtu.be/dQw4w9WgXcQ"
+        )
+        XCTAssertEqual(
+            YouTubeURLFilter.normalizeUserInput("m.youtube.com/watch?v=dQw4w9WgXcQ")?.host,
+            "m.youtube.com"
+        )
+
+        // Reject insecure HTTP, javascript:, data:, file:, and non-YouTube hosts
+        XCTAssertNil(YouTubeURLFilter.normalizeUserInput("http://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        XCTAssertNil(YouTubeURLFilter.normalizeUserInput("javascript:alert(1)"))
+        XCTAssertNil(YouTubeURLFilter.normalizeUserInput("https://example.com/watch?v=dQw4w9WgXcQ"))
+        XCTAssertNil(YouTubeURLFilter.normalizeUserInput("https://evil-youtube.com/watch?v=dQw4w9WgXcQ"))
+        XCTAssertNil(YouTubeURLFilter.normalizeUserInput("file:///etc/passwd"))
+    }
+
+    func testWebEngineSettingsPayloadMatchesSchemaV2() throws {
+        var settings = MargoTintSettings.default
+        settings.enabled = true
+        settings.backgroundColor = "#112233"
+        settings.backgroundOpacityPct = 50
+        settings.fontFamily = .opendyslexic
+        settings.fontSizePx = 42
+        settings.characterEdgeStyle = .raised
+        settings.outlineEnabled = false
+        settings.outlineColor = "#FFFF00"
+        settings.outlineThicknessPx = 18.0
+        settings.maxFontSizeToBox = true
+        settings.captionBox = CaptionBoxLayout(leftPct: 0.1, topPct: 0.6, widthPct: 0.8, heightPct: 0.3)
+
+        let payload = WebEngineSettingsPayload(from: settings)
+        let jsonString = try XCTUnwrap(payload.toJSONString())
+        let data = try XCTUnwrap(jsonString.data(using: .utf8))
+        let dict = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(dict["schemaVersion"] as? Int, 2)
+        XCTAssertEqual(dict["enabled"] as? Bool, true)
+        XCTAssertEqual(dict["backgroundColor"] as? String, "#112233")
+        XCTAssertEqual(dict["backgroundOpacityPct"] as? Int, 50)
+        XCTAssertEqual(dict["fontFamily"] as? String, "opendyslexic")
+        XCTAssertEqual(dict["fontSizePx"] as? Int, 42)
+        XCTAssertEqual(dict["characterEdgeStyle"] as? String, "raised")
+        XCTAssertEqual(dict["outlineEnabled"] as? Bool, false)
+        XCTAssertEqual(dict["outlineColor"] as? String, "#FFFF00")
+        XCTAssertEqual(dict["outlineThicknessPx"] as? Double, 18.0)
+        XCTAssertEqual(dict["maxFontSizeToBox"] as? Bool, true)
+
+        let box = try XCTUnwrap(dict["captionBox"] as? [String: Double])
+        XCTAssertEqual(box["leftPct"], 0.1)
+        XCTAssertEqual(box["topPct"], 0.6)
+        XCTAssertEqual(box["widthPct"], 0.8)
+        XCTAssertEqual(box["heightPct"], 0.3)
+    }
 }

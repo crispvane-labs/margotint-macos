@@ -24,7 +24,10 @@ let package = Package(
         .executableTarget(
             name: "MargoTintApp",
             dependencies: ["MargoTintCore"],
-            path: "Sources/MargoTintApp"
+            path: "Sources/MargoTintApp",
+            resources: [
+                .copy("Resources")
+            ]
         ),
         .testTarget(
             name: "MargoTintCoreTests",

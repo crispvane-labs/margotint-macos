@@ -38,11 +38,15 @@ public enum HelpTopic: String, CaseIterable, Identifiable, Sendable {
 final class AppState {
     let settingsStore: SettingsStore
     let windowLayoutStore: WindowLayoutStore
+    let webController: YouTubeWebController
 
     var settings: MargoTintSettings {
         didSet {
             settingsStore.save(settings)
             applyAppearance()
+            if !suppressWebPush {
+                webController.pushSettings(settings)
+            }
         }
     }
 
@@ -50,6 +54,12 @@ final class AppState {
     var helpSearchQuery: String = ""
     var launchAtLoginStatus: String = ""
     var isSettingsWindowOpen: Bool = false
+    var showControlsSidebar: Bool = true
+    var urlInputText: String = YouTubeURLFilter.defaultHomeURL.absoluteString
+    var urlErrorNotice: String = ""
+    var liveMaxFontSizePx: Int = 48
+
+    private var suppressWebPush = false
 
     init(
         settingsStore: SettingsStore = SettingsStore(),
@@ -57,8 +67,26 @@ final class AppState {
     ) {
         self.settingsStore = settingsStore
         self.windowLayoutStore = windowLayoutStore
+        self.webController = YouTubeWebController()
         self.settings = settingsStore.load()
+        self.webController.appState = self
         applyAppearance()
+    }
+
+    func updateBoxFromWeb(_ box: CaptionBoxLayout) {
+        suppressWebPush = true
+        settings.captionBox = box
+        suppressWebPush = false
+    }
+
+    func navigateToUserURL() {
+        if let url = YouTubeURLFilter.normalizeUserInput(urlInputText) {
+            urlErrorNotice = ""
+            urlInputText = url.absoluteString
+            webController.load(url: url)
+        } else {
+            urlErrorNotice = "Enter a valid youtube.com URL or 11-character YouTube video ID."
+        }
     }
 
     func applyAppearance() {

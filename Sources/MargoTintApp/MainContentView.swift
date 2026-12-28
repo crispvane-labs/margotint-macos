@@ -6,19 +6,47 @@ struct MainContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
+        @Bindable var bindable = appState
         let palette = MonochromePalette(isDark: colorScheme == .dark)
 
         VStack(spacing: 0) {
-            // Top bar with monochrome top-right gearshape.fill button toggling Settings window
-            HStack(spacing: 12) {
+            // Top monochrome toolbar: navigation, YouTube URL bar, Controls toggle, Active toggle, and top-right gearshape.fill
+            HStack(spacing: 8) {
                 Text("MargoTint")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(palette.foreground)
 
-                Spacer()
+                MonochromeButton("←") { appState.webController.goBack() }
+                MonochromeButton("→") { appState.webController.goForward() }
+                MonochromeButton("↻") { appState.webController.reload() }
+                MonochromeButton("Home") {
+                    appState.urlInputText = YouTubeURLFilter.defaultHomeURL.absoluteString
+                    appState.navigateToUserURL()
+                }
+
+                TextField("YouTube URL or video ID", text: $bindable.urlInputText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.foreground)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.background)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(palette.foreground, lineWidth: 2)
+                    )
+                    .onSubmit { appState.navigateToUserURL() }
+
+                MonochromeButton("Go") { appState.navigateToUserURL() }
+
+                MonochromeButton(
+                    "Controls",
+                    isActive: appState.showControlsSidebar
+                ) {
+                    appState.showControlsSidebar.toggle()
+                }
 
                 MonochromeButton(
                     appState.settings.enabled ? "Active" : "Paused",
@@ -27,6 +55,7 @@ struct MainContentView: View {
                     appState.settings.enabled.toggle()
                 }
 
+                // Top-right monochrome gear button toggling Settings window cleanly
                 Button {
                     toggleSettingsWindow()
                 } label: {
@@ -47,51 +76,41 @@ struct MainContentView: View {
                 .accessibilityLabel("Toggle Settings window")
                 .help("Toggle Settings window")
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .background(palette.background)
+
+            if !appState.urlErrorNotice.isEmpty {
+                Text(appState.urlErrorNotice)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.foreground)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.background)
+            }
 
             Rectangle()
                 .fill(palette.foreground)
                 .frame(height: 2)
 
-            // Main content body (Slice 1 shell — Slice 2 wires WKWebView YouTube player + live engine)
-            VStack(alignment: .leading, spacing: 16) {
-                Text("MargoTint for macOS — Slice 1 Shell")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(palette.foreground)
-
-                Text("Zero-PII local-first macOS desktop app scaffold with monochrome Light/Dark/Auto modes, alphabetized menu bar, persistent multi-monitor window restoration, Settings (with Shortcut Mapping & Launch at Login), and Boolean Help search.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.foreground)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Active Configuration")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(palette.foreground)
-                    Text("Theme: \(appState.settings.themeMode.displayTitle)")
-                    Text("Outline: \(appState.settings.outlineEnabled ? String(format: "%.1f px (%@)", appState.settings.outlineThicknessPx, appState.settings.outlineColor) : "Off")")
-                    Text("Font Family: \(appState.settings.fontFamily.displayTitle)")
-                    Text("Caption Box: \(appState.settings.roundedBackgroundEnabled ? "On (\(appState.settings.backgroundOpacityPct)%)" : "Off")")
-                }
-                .font(.system(size: 13))
-                .foregroundStyle(palette.foreground)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(palette.foreground, lineWidth: 2)
+            // Main Split: Embedded WKWebView YouTube Player + Collapsible Caption Controls Sidebar
+            HStack(spacing: 0) {
+                YouTubeWebView(
+                    controller: appState.webController,
+                    initialURL: YouTubeURLFilter.defaultHomeURL
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Text("Next (Slice 2): Embedded YouTube player + live MargoTint caption styling, resizable box, and full controls.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.foreground)
+                if appState.showControlsSidebar {
+                    Rectangle()
+                        .fill(palette.foreground)
+                        .frame(width: 2)
 
-                Spacer()
+                    CaptionControlsSidebar()
+                        .environment(appState)
+                }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(palette.background)
         }
         .background(palette.background)
         .background(
