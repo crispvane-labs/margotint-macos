@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+dist/
+*.dmg
+*.pkg
+*.zip
+.DS_Store
+*.xcuserdata/
+DerivedData/
+.env
+.env.*
+*.p8
+*.p12
+*.cer
+secrets/
