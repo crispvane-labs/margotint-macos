@@ -53,6 +53,8 @@
   let latestUserFontPx = null;
   let lastRawCaptionText = '';
   let pageWords = [];
+  let pendingPages = [];
+  let pageAdvanceTimer = null;
   let onBoxChangeCallback = null;
   let onBoxCommitCallback = null;
 
@@ -220,12 +222,35 @@
     if (typeof boxHeightPx !== 'number' || !Number.isFinite(boxHeightPx) || boxHeightPx <= 0) {
       return 48;
     }
-    const innerH = Math.max(18, boxHeightPx - BOX_LIMITS.BOX_PADDING_Y_PX);
+    // Account for vertical inner padding (16px) + 2px top/bottom frame border (4px)
+    const innerH = Math.max(18, boxHeightPx - BOX_LIMITS.BOX_PADDING_Y_PX - 4);
     return clamp(
       Math.floor(innerH / 1.25),
       BOX_LIMITS.MIN_BOX_FONT_PX,
       BOX_LIMITS.MAX_BOX_FONT_PX
     );
+  }
+
+  /**
+   * Compute the effective vertical height budget for paged caption layout.
+   * Ensures at least one full horizontal line of text always fits left-to-right
+   * (preventing single-word resets at 50+ px when glyph/stroke metrics slightly
+   * exceed availHeightPx) while still triggering a clean page-turn on line wrap.
+   */
+  function computeEffectivePageMaxHeight(availHeightPx, singleLineHeightPx) {
+    const safeAvail =
+      typeof availHeightPx === 'number' &&
+      Number.isFinite(availHeightPx) &&
+      availHeightPx > 0
+        ? availHeightPx
+        : 18;
+    const safeSingle =
+      typeof singleLineHeightPx === 'number' &&
+      Number.isFinite(singleLineHeightPx) &&
+      singleLineHeightPx > 0
+        ? singleLineHeightPx
+        : 0;
+    return Math.max(safeAvail, safeSingle);
   }
 
   /**
@@ -271,28 +296,101 @@
   }
 
   /**
+   * Partition newly arrived words into an ordered list of display pages so that
+   * multi-sentence / full-cue captions (such as TED talks) never silently drop
+   * earlier words when a single cue spans multiple pages at large font sizes.
+   */
+  function paginateNewWords(currentWords, newWords, fitsFn) {
+    let active = Array.isArray(currentWords) ? [...currentWords] : [];
+    if (!Array.isArray(newWords) || newWords.length === 0) {
+      return active.length > 0 ? [active] : [];
+    }
+
+    let hasShownCurrent = active.length > 0;
+    const pages = [];
+
+    for (const word of newWords) {
+      const candidate = [...active, word];
+      if (fitsFn(candidate.join(' '))) {
+        active = candidate;
+      } else {
+        if (!hasShownCurrent && active.length > 0) {
+          pages.push(active);
+        }
+        active = [word];
+        hasShownCurrent = false;
+        fitsFn(active.join(' '));
+      }
+    }
+
+    if (active.length > 0) {
+      pages.push(active);
+    }
+
+    return pages;
+  }
+
+  /**
    * Append new words one by one at fixed font size.
    * Whenever adding a word causes text to exceed available box space (fitsFn returns false),
    * clear all previous words and start fresh at the top-left corner with the new word.
    */
   function appendWordsWithPageTurn(currentWords, newWords, fitsFn) {
-    let words = Array.isArray(currentWords) ? [...currentWords] : [];
-    if (!Array.isArray(newWords) || newWords.length === 0) {
-      return words;
+    const pages = paginateNewWords(currentWords, newWords, fitsFn);
+    return pages.length > 0 ? pages[pages.length - 1] : [];
+  }
+
+  /**
+   * Compute display duration (ms) for a queued caption page based on word count
+   * and video playback speed so all narrated words remain readable.
+   */
+  function computePageDisplayMs(wordCount, playbackRate) {
+    const safeWords = Math.max(1, Number.isFinite(wordCount) ? wordCount : 1);
+    const rate =
+      typeof playbackRate === 'number' && Number.isFinite(playbackRate) && playbackRate > 0
+        ? clamp(playbackRate, 0.25, 4)
+        : 1;
+    const rawMs = Math.round((safeWords * 280) / rate);
+    return clamp(rawMs, 800, 2400);
+  }
+
+  function clearPageAdvanceTimer() {
+    if (pageAdvanceTimer !== null && typeof root.clearTimeout === 'function') {
+      root.clearTimeout(pageAdvanceTimer);
+    }
+    pageAdvanceTimer = null;
+  }
+
+  function scheduleNextPendingPage(player) {
+    clearPageAdvanceTimer();
+    if (!pendingPages.length || !pagedTextEl || typeof root.setTimeout !== 'function') {
+      return;
     }
 
-    for (const word of newWords) {
-      const candidate = [...words, word];
-      if (fitsFn(candidate.join(' '))) {
-        words = candidate;
-      } else {
-        // Box full: delete all existing text and start fresh at top-left with new word
-        words = [word];
-        fitsFn(words.join(' '));
+    const video =
+      player && typeof player.querySelector === 'function'
+        ? player.querySelector('video')
+        : null;
+    const delayMs = computePageDisplayMs(
+      pageWords.length,
+      video ? video.playbackRate : 1
+    );
+
+    pageAdvanceTimer = root.setTimeout(() => {
+      pageAdvanceTimer = null;
+      if (!pagedTextEl || !pendingPages.length) return;
+      // Pause page progression while video is paused so captions stay in sync
+      if (video && video.paused) {
+        scheduleNextPendingPage(player);
+        return;
       }
-    }
-
-    return words;
+      const nextPage = pendingPages.shift();
+      pageWords = nextPage;
+      pagedTextEl.textContent = pageWords.join(' ');
+      if (pendingPages.length > 0) {
+        scheduleNextPendingPage(player);
+      }
+    }, delayMs);
   }
 
   function applyBoxCssVars(doc, box) {
@@ -367,41 +465,73 @@
     return (captionWin.textContent || '').trim();
   }
 
-  function syncPagedCaptionText(captionWins) {
+  function syncPagedCaptionText(captionWins, player) {
     if (!pagedTextEl || !overlayFrame) return;
     const rawText = captionWins.map(readCaptionWindowText).filter(Boolean).join(' ');
 
     if (!rawText) {
+      clearPageAdvanceTimer();
       lastRawCaptionText = '';
       pageWords = [];
+      pendingPages = [];
       pagedTextEl.textContent = '';
       return;
     }
 
     if (captionWins.length > 1 && rawText !== lastRawCaptionText) {
+      clearPageAdvanceTimer();
       lastRawCaptionText = '';
       pageWords = [];
+      pendingPages = [];
     }
     const newWords = extractNewWords(lastRawCaptionText, rawText);
     lastRawCaptionText = rawText;
 
     const availH = Math.max(
       18,
-      (overlayFrame.clientHeight || 0) - BOX_LIMITS.BOX_PADDING_Y_PX
+      pagedTextEl.clientHeight ||
+        (overlayFrame.clientHeight || 0) - BOX_LIMITS.BOX_PADDING_Y_PX
     );
+
+    let singleLineH = 0;
+    if (overlayFrame.clientHeight) {
+      const prevText = pagedTextEl.textContent;
+      pagedTextEl.textContent = 'H';
+      singleLineH = pagedTextEl.scrollHeight || 0;
+      pagedTextEl.textContent = prevText;
+    }
+    const effectiveMaxH = computeEffectivePageMaxHeight(availH, singleLineH);
 
     const fitsFn = (candidateText) => {
       pagedTextEl.textContent = candidateText;
       if (!overlayFrame.clientHeight) return true;
-      return pagedTextEl.scrollHeight <= availH + 1;
+      return pagedTextEl.scrollHeight <= effectiveMaxH + 1;
     };
 
     if (newWords.length > 0) {
-      pageWords = appendWordsWithPageTurn(pageWords, newWords, fitsFn);
+      clearPageAdvanceTimer();
+      pendingPages = [];
+      const pages = paginateNewWords(pageWords, newWords, fitsFn);
+      if (pages.length > 0) {
+        pageWords = pages[0];
+        pagedTextEl.textContent = pageWords.join(' ');
+        if (pages.length > 1) {
+          pendingPages = pages.slice(1);
+          scheduleNextPendingPage(player);
+        }
+      }
     } else if (pageWords.length > 0) {
       // Re-check current page if user resized box or changed font size
       if (!fitsFn(pageWords.join(' '))) {
-        pageWords = appendWordsWithPageTurn([], pageWords, fitsFn);
+        clearPageAdvanceTimer();
+        const combined = [...pageWords, ...pendingPages.flat()];
+        const repaginated = paginateNewWords([], combined, fitsFn);
+        pageWords = repaginated[0] || [];
+        pendingPages = repaginated.slice(1);
+        pagedTextEl.textContent = pageWords.join(' ');
+        if (pendingPages.length > 0) {
+          scheduleNextPendingPage(player);
+        }
       }
     }
   }
@@ -527,6 +657,7 @@
   }
 
   function unmountOverlay(doc) {
+    clearPageAdvanceTimer();
     detachHoverListeners();
     activeDrag?.release();
     if (overlayHost && typeof overlayHost.remove === 'function') {
@@ -543,6 +674,7 @@
     activeDrag = null;
     lastRawCaptionText = '';
     pageWords = [];
+    pendingPages = [];
   }
 
   function positionOverlayFrame(box) {
@@ -608,7 +740,7 @@
         applyBoxCssVars(doc, nextBox);
         positionOverlayFrame(nextBox);
         applyFixedBoxFontSize(doc, player, nextBox, latestMaxFontMode, latestUserFontPx);
-        syncPagedCaptionText(getCaptionWindows(player));
+        syncPagedCaptionText(getCaptionWindows(player), player);
         if (typeof onBoxChangeCallback === 'function') {
           onBoxChangeCallback(nextBox);
         }
@@ -754,7 +886,7 @@
       latestMaxFontMode,
       latestUserFontPx
     );
-    syncPagedCaptionText(captionWins);
+    syncPagedCaptionText(captionWins, player);
 
     return { active: true, overlayVisible: true, box: latestBox, fixedFontSizePx: fixedPx };
   }
@@ -769,8 +901,11 @@
     computeResizedBox,
     computeBoxMaxFontSizePx,
     computeMaxSingleLineFontPx,
+    computeEffectivePageMaxHeight,
     extractNewWords,
+    paginateNewWords,
     appendWordsWithPageTurn,
+    computePageDisplayMs,
     applyFixedBoxFontSize,
     buildOverlayCss,
     isPointInsideBox,

@@ -86,7 +86,7 @@ struct AboutView: View {
             Text("About MargoTint")
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(palette.foreground)
-            Text("Version 0.1.0 (macOS)")
+            Text("Version 0.1.1 (macOS)")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(palette.foreground)
             Text("Zero-PII local-first macOS YouTube caption customizer with high-contrast monochrome accessibility.")
